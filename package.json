@@ -1,0 +1,59 @@
+{
+	"name": "n8n-nodes-microsoft-defender-certificate-auth",
+	"version": "0.3.0",
+	"description": "Certificate-based Microsoft Defender for Endpoint API authentication for self-hosted n8n",
+	"license": "MIT",
+	"homepage": "https://github.com/mkmuneio/n8n-nodes-microsoft-defender-certificate-auth#readme",
+	"author": {
+		"name": "Michael Muneio",
+		"email": "14811268+mkmuneio@users.noreply.github.com",
+		"url": "https://github.com/mkmuneio"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/mkmuneio/n8n-nodes-microsoft-defender-certificate-auth.git"
+	},
+	"keywords": [
+		"n8n-community-node-package",
+		"n8n",
+		"microsoft-defender",
+		"certificate-authentication"
+	],
+	"scripts": {
+		"build": "n8n-node build",
+		"lint": "n8n-node lint",
+		"test": "npm run build && node --test test/*.test.cjs",
+		"prepack": "npm run build"
+	},
+	"files": [
+		"dist/credentials",
+		"dist/nodes"
+	],
+	"n8n": {
+		"n8nNodesApiVersion": 1,
+		"strict": false,
+		"credentials": [
+			"dist/credentials/MicrosoftDefenderServicePrincipalApi.credentials.js"
+		],
+		"nodes": [
+			"dist/nodes/MicrosoftDefenderAuth/MicrosoftDefenderAuth.node.js"
+		]
+	},
+	"devDependencies": {
+		"@n8n/node-cli": "0.48.4",
+		"@types/node": "^22.0.0",
+		"eslint": "9.39.4",
+		"n8n-workflow": "2.39.2",
+		"prettier": "3.8.3",
+		"typescript": "5.9.3"
+	},
+	"peerDependencies": {
+		"n8n-workflow": "*"
+	},
+	"engines": {
+		"node": ">=20.19"
+	},
+	"bugs": {
+		"url": "https://github.com/mkmuneio/n8n-nodes-microsoft-defender-certificate-auth/issues"
+	}
+}
