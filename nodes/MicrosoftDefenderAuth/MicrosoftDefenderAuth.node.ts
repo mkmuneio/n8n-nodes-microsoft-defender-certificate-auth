@@ -11,6 +11,7 @@ import { NodeConnectionTypes } from 'n8n-workflow';
  */
 // eslint-disable-next-line @n8n/community-nodes/node-usable-as-tool -- Hidden credential carrier; it must not appear in the AI tool picker.
 export class MicrosoftDefenderAuth implements INodeType {
+	// eslint-disable-next-line @n8n/community-nodes/resource-operation-pattern -- The hidden carrier has no operations.
 	description: INodeTypeDescription = {
 		displayName: 'Microsoft Defender Authentication',
 		name: 'microsoftDefenderAuth',

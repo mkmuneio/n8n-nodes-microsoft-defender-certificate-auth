@@ -67,6 +67,7 @@ type DefenderRequestOptions = IHttpRequestOptions & {
 	uri?: string;
 	followRedirect?: boolean;
 	followAllRedirects?: boolean;
+	rejectUnauthorized?: boolean;
 };
 
 function base64Url(value: Buffer | string): string {
@@ -275,8 +276,8 @@ export async function acquireDefenderAccessToken(
 			returnFullResponse: true,
 			ignoreHttpStatusErrors: true,
 			disableFollowRedirect: true,
+			skipSslCertificateValidation: false,
 			sendCredentialsOnCrossOriginRedirect: false,
-			allowedDomains: 'login.microsoftonline.com',
 			timeout: TOKEN_REQUEST_TIMEOUT_MS,
 		})) as FullHttpResponse;
 	} catch {
@@ -406,7 +407,7 @@ export class MicrosoftDefenderServicePrincipalApi implements ICredentialType {
 	authenticate = async function (
 		credentialsInput: ICredentialDataDecryptedObject,
 		requestOptions: DefenderRequestOptions,
-	): Promise<IHttpRequestOptions> {
+	): Promise<DefenderRequestOptions> {
 		const credentials = readCredentials(credentialsInput);
 		const configuredApiBaseUrl = new URL(credentials.apiBaseUrl);
 		const targets = [readString(requestOptions.url), readString(requestOptions.uri)].filter(
@@ -436,17 +437,20 @@ export class MicrosoftDefenderServicePrincipalApi implements ICredentialType {
 			throw new OperationalError('The Microsoft Defender access token is unavailable');
 		}
 
-		requestOptions.headers = {
-			...requestOptions.headers,
-			Authorization: `Bearer ${credentials.accessToken}`,
+		return {
+			...requestOptions,
+			headers: {
+				...requestOptions.headers,
+				Authorization: `Bearer ${credentials.accessToken}`,
+			},
+			allowedDomains: requestOptions.allowedDomains ?? configuredApiBaseUrl.hostname,
+			skipSslCertificateValidation: false,
+			rejectUnauthorized: true,
+			sendCredentialsOnCrossOriginRedirect: false,
+			disableFollowRedirect: true,
+			followRedirect: false,
+			followAllRedirects: false,
 		};
-		requestOptions.allowedDomains = configuredApiBaseUrl.hostname;
-		requestOptions.sendCredentialsOnCrossOriginRedirect = false;
-		requestOptions.disableFollowRedirect = true;
-		requestOptions.followRedirect = false;
-		requestOptions.followAllRedirects = false;
-
-		return requestOptions;
 	};
 
 	test: ICredentialTestRequest = {

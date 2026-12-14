@@ -185,8 +185,9 @@ test('requests the fixed Defender scope and returns the access token', async () 
 		assert.equal(captured.url, TOKEN_URL);
 		assert.equal(captured.method, 'POST');
 		assert.equal(captured.disableFollowRedirect, true);
+		assert.equal(captured.skipSslCertificateValidation, false);
 		assert.equal(captured.sendCredentialsOnCrossOriginRedirect, false);
-		assert.equal(captured.allowedDomains, 'login.microsoftonline.com');
+		assert.equal(captured.allowedDomains, undefined);
 
 		const body = new URLSearchParams(captured.body);
 		assert.equal(body.get('grant_type'), 'client_credentials');
@@ -254,14 +255,19 @@ test('attaches the cached token only to the configured Defender host', async () 
 	assert.equal(request.sendCredentialsOnCrossOriginRedirect, false);
 	assert.equal(request.disableFollowRedirect, true);
 
-	const legacyRequest = await credentialType.authenticate(configured, {
+	const legacyOptions = {
 		uri: 'https://api.security.microsoft.com/api/alerts?$top=1',
 		followRedirect: true,
 		followAllRedirects: true,
-	});
+		rejectUnauthorized: false,
+		headers: {},
+	};
+	const legacyRequest = await credentialType.authenticate(configured, legacyOptions);
 	assert.equal(legacyRequest.headers.Authorization, 'Bearer cached-test-token');
 	assert.equal(legacyRequest.followRedirect, false);
 	assert.equal(legacyRequest.followAllRedirects, false);
+	assert.equal(legacyRequest.rejectUnauthorized, true);
+	assert.deepEqual(legacyOptions.headers, {});
 
 	const relativeRequest = await credentialType.authenticate(configured, {
 		baseURL: 'https://api.security.microsoft.com',
@@ -282,6 +288,20 @@ test('attaches the cached token only to the configured Defender host', async () 
 		}),
 		/can only be attached to the configured Microsoft Defender API host/i,
 	);
+});
+
+test('requires TLS validation and preserves the n8n request allowlist', async () => {
+	const credentialType = new MicrosoftDefenderServicePrincipalApi();
+	const request = await credentialType.authenticate(
+		{ accessToken: 'cached-test-token' },
+		{
+			url: 'https://api.security.microsoft.com/api/alerts',
+			allowedDomains: 'login.microsoftonline.com, api.security.microsoft.com',
+			skipSslCertificateValidation: true,
+		},
+	);
+	assert.equal(request.skipSslCertificateValidation, false);
+	assert.equal(request.allowedDomains, 'login.microsoftonline.com, api.security.microsoft.com');
 });
 
 test('defaults to the worldwide endpoint when no API location was stored', async () => {

@@ -13,18 +13,29 @@ Defender for Endpoint API. It uses the
 
 ## Install on self-hosted n8n
 
-The package was tested on n8n 2.39.6 with simulated Entra and Defender endpoints.
-To build the package from this checkout, use Node.js 24, npm, and OpenSSL.
+You need administrator access to an existing self-hosted n8n instance and a
+Microsoft Entra app registration with admin-consented Defender permissions.
+Install the extension once per n8n instance, then select the credential in any
+HTTP Request node that needs it.
+
+The packaged extension was tested on n8n 2.39.6 and 2.50.10 with simulated Entra
+and Defender endpoints, including n8n's credential test and token refresh.
+
+Download the versioned `.tgz` from
+[GitHub Releases](https://github.com/mkmuneio/n8n-nodes-microsoft-defender-certificate-auth/releases)
+when available, or build it from this repository with Node.js 24 and npm.
 
 ```sh
+git clone https://github.com/mkmuneio/n8n-nodes-microsoft-defender-certificate-auth.git
+cd n8n-nodes-microsoft-defender-certificate-auth
 npm ci --ignore-scripts
 npm pack
 ```
 
-`npm pack` builds `n8n-nodes-microsoft-defender-certificate-auth-0.3.0.tgz`.
-To install it as a custom extension, extract it into n8n's custom-node directory
-as the user that runs n8n. Adjust the directory if your installation uses a
-custom n8n user folder.
+For a host install, extract the tarball as the user that runs n8n. Adjust
+`extension` if your n8n instance uses a different custom-node directory. For
+Docker Compose, set `extension=./defender-certificate-auth` and extract from the
+directory containing your Compose file, using the path to your tarball.
 
 ```sh
 extension="$HOME/.n8n/custom/defender-certificate-auth"
@@ -33,11 +44,24 @@ tar -xzf n8n-nodes-microsoft-defender-certificate-auth-0.3.0.tgz \
   -C "$extension" --strip-components=2 package/dist
 ```
 
-For an existing Docker deployment, put the extracted files in a directory
-mounted in the container and set `N8N_CUSTOM_EXTENSIONS` to that directory's
-container path. Restart n8n after installation. In queue mode, make the same
-version available to every n8n process that loads or executes workflows.
-[n8n node configuration](https://docs.n8n.io/hosting/configuration/environment-variables/nodes/)
+For Docker Compose, add the mount and environment variable to your existing
+n8n service. Keep the existing data volume and other settings.
+
+```yaml
+services:
+  n8n:
+    volumes:
+      - ./defender-certificate-auth:/opt/defender-certificate-auth:ro
+    environment:
+      N8N_CUSTOM_EXTENSIONS: /opt/defender-certificate-auth
+```
+
+If `N8N_CUSTOM_EXTENSIONS` is already set, append the new path separated by a
+semicolon. Restart n8n after a host install or run `docker compose up -d n8n`
+to apply the Compose change, using your service name. In queue mode, install
+the same version on each main, worker, and webhook process that loads or
+executes workflows.
+[n8n custom extension locations](https://docs.n8n.io/hosting/configuration/configuration-examples/custom-nodes-location/)
 
 If you already installed a package that provides the
 `microsoftDefenderServicePrincipalApi` credential type, replace that copy of the
@@ -54,8 +78,6 @@ extension. The credential type and its saved fields use the same identifiers.
 3. Under **API permissions → Add a permission → APIs my organization uses**,
    select **WindowsDefenderATP** and grant the **Application permissions**
    required by your Defender endpoints. Have an administrator grant consent.
-   Microsoft's quickstart uses `Alert.Read.All` for reading alerts.
-   [Microsoft Defender for Endpoint API quickstart](https://learn.microsoft.com/en-us/defender-endpoint/api/api-hello-world)
 
 If you need a certificate for evaluation, OpenSSL can generate an encrypted RSA
 key and a matching self-signed certificate. Run this in a protected directory.
@@ -88,7 +110,13 @@ n8n. The credential also accepts unencrypted RSA PKCS#8 PEM keys.
 n8n's built-in credential test calls the same alerts endpoint. An app with
 permissions limited to other Defender resources can test against an endpoint
 it is authorized to use by executing an HTTP Request node directly.
-[Microsoft List alerts API](https://learn.microsoft.com/en-us/defender-endpoint/api/get-alerts)
+Microsoft's quickstart uses `Alert.Read.All`, while its List alerts reference
+lists `Alert.ReadWrite.All`. If alert access is outside your intended scope,
+use a read-only endpoint covered by your app's permissions. For example, an
+app with `Machine.Read.All` can call `GET /api/machines?$top=1`.
+[Microsoft quickstart](https://learn.microsoft.com/en-us/defender-endpoint/api/api-hello-world) ·
+[List alerts](https://learn.microsoft.com/en-us/defender-endpoint/api/get-alerts) ·
+[List machines](https://learn.microsoft.com/en-us/defender-endpoint/api/get-machines)
 
 | Symptom                                   | Check                                                                                                                                                                                   |
 | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -96,13 +124,29 @@ it is authorized to use by executing an HTTP Request node directly.
 | Microsoft Entra rejects the token request | Check the tenant and client IDs, the uploaded public certificate, and the certificate validity dates. The error includes the Entra error code when available.                           |
 | Defender returns 403                      | Check the application's Defender permissions, admin consent, and whether the endpoint accepts the Defender for Endpoint scope. Microsoft Graph and Defender XDR use separate audiences. |
 | The request host is rejected              | Use HTTPS and the exact Defender host selected in the credential. Redirects are disabled for authenticated requests.                                                                    |
+| A request fails with a TLS error          | Check the host clock and trusted CA certificates. The credential requires TLS certificate validation.                                                                                   |
 
-The assertion uses RSA-PSS with SHA-256 (`PS256`) and the SHA-256 thumbprint of
-the certificate. Rotate the certificate by uploading the replacement to Entra,
-updating the n8n credential, and testing it before removing the old
-certificate. [Microsoft Entra assertion format](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials)
+## Production use
+
+- Use a dedicated Entra app with the minimum permissions the workflow needs.
+  Use separate app registrations for read-only workflows and workflows that
+  perform changes in Defender.
+- Keep the private key and passphrase in n8n's credential store. Restrict
+  credential access to the projects that use it and protect your instance's
+  encryption key and backups.
+  [n8n encryption key configuration](https://docs.n8n.io/hosting/configuration/configuration-examples/encryption-key/)
+- The credential sends a short-lived RSA-PSS (`PS256`) client assertion to Entra
+  and attaches the resulting bearer token only to the selected Defender HTTPS
+  origin. If you set **Allowed HTTP Request Domains** to **Specific Domains**,
+  include `login.microsoftonline.com` and the selected Defender hostname.
+  [Microsoft Entra assertion format](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials)
+- Before expiry, upload the replacement public certificate to Entra, update
+  the key and certificate in n8n, and run a credential test and a read-only
+  workflow before removing the old certificate.
 
 ## Development
+
+Use Node.js 24, npm, and OpenSSL.
 
 ```sh
 npm ci --ignore-scripts
