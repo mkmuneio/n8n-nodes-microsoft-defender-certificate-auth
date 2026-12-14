@@ -111,7 +111,8 @@ openssl req -x509 -newkey rsa:2048 -sha256 -days 90 \
 ```
 
 Upload `defender-cert.pem` to Entra. Use `defender-key.pem` and its passphrase in
-n8n. The credential also accepts unencrypted RSA PKCS#8 PEM keys.
+n8n. The credential accepts encrypted and unencrypted RSA PKCS#8 PEM keys of
+at least 2,048 bits.
 
 ## Make a read-only request in n8n
 
@@ -144,7 +145,7 @@ endpoint your app already has permission to use. For example, an app with
 | Microsoft Entra rejects the token request | Check the tenant and client IDs, the uploaded public certificate, and the certificate validity dates. The error includes the Entra error code when available. |
 | Defender returns 403                      | Check the application's Defender permissions, admin consent, and whether the endpoint accepts the Defender for Endpoint token audience.                       |
 | The request host is rejected              | Use HTTPS and the exact Defender host selected in the credential. Redirects are disabled for authenticated requests.                                          |
-| A request fails with a TLS error          | Check the host clock and trusted CA certificates. The credential requires TLS certificate validation.                                                         |
+| A request fails with a TLS error          | Check the host clock and the n8n instance trust store. Set any approved custom CA at the instance level.                                                      |
 
 ## How authentication works
 
@@ -154,8 +155,11 @@ client assertion with RSA-PSS (`PS256`) and a SHA-256 certificate thumbprint.
 It sends the assertion to Microsoft Entra in an OAuth2 `client_credentials`
 request. It attaches the resulting bearer token only to the Defender HTTPS
 origin selected in the credential. Both requests require TLS certificate
-validation and disable redirects.
-[Microsoft Entra assertion format](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials)
+validation using the n8n instance trust store and disable redirects. Configure
+any custom certificate authority at the instance level. In the HTTP Request
+node, leave **SSL Certificates** disabled when using this credential.
+[Microsoft Entra assertion format](https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials) ·
+[Configure custom CAs in n8n](https://docs.n8n.io/hosting/configuration/configuration-examples/custom-certificate-authority/)
 
 ## Production use
 

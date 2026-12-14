@@ -23,6 +23,7 @@ const LOGIN_HOST = 'https://login.microsoftonline.com';
 const DEFENDER_SCOPE = 'https://api.securitycenter.microsoft.com/.default';
 const CLIENT_ASSERTION_TYPE = 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer';
 const TOKEN_REQUEST_TIMEOUT_MS = 30_000;
+const MIN_RSA_MODULUS_LENGTH = 2048;
 
 const TENANT_ID_GUID = /^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$/;
 const TENANT_ID_DOMAIN =
@@ -188,6 +189,9 @@ export function buildClientAssertion(
 	if (privateKey.asymmetricKeyType !== 'rsa') {
 		throw new OperationalError('The private key must be an RSA key');
 	}
+	if ((privateKey.asymmetricKeyDetails?.modulusLength ?? 0) < MIN_RSA_MODULUS_LENGTH) {
+		throw new OperationalError('The RSA private key must be at least 2048 bits');
+	}
 
 	let certificate;
 	try {
@@ -301,7 +305,14 @@ export async function acquireDefenderAccessToken(
 
 function resolveTargetUrl(target: string, baseURL?: string): URL {
 	try {
-		return new URL(target, baseURL);
+		if (!baseURL || /^([a-z][a-z\d+.-]*:)?\/\//i.test(target)) {
+			return new URL(target);
+		}
+
+		// Match n8n's handling of relative paths under a base path before checking the origin.
+		let end = baseURL.length;
+		while (baseURL[end - 1] === '/') end--;
+		return new URL(`${baseURL.slice(0, end)}/${target.replace(/^\/+/, '')}`);
 	} catch {
 		throw new OperationalError('The Defender request URL could not be validated');
 	}
@@ -357,7 +368,7 @@ export class MicrosoftDefenderServicePrincipalApi implements ICredentialType {
 			default: '',
 			required: true,
 			description:
-				'The PEM-encoded RSA private key. ENCRYPTED PRIVATE KEY and PRIVATE KEY are supported.',
+				'The PEM-encoded RSA private key, at least 2048 bits. ENCRYPTED PRIVATE KEY and PRIVATE KEY are supported.',
 		},
 		{
 			displayName: 'Private Key Passphrase',
@@ -410,17 +421,27 @@ export class MicrosoftDefenderServicePrincipalApi implements ICredentialType {
 	): Promise<DefenderRequestOptions> {
 		const credentials = readCredentials(credentialsInput);
 		const configuredApiBaseUrl = new URL(credentials.apiBaseUrl);
-		const targets = [readString(requestOptions.url), readString(requestOptions.uri)].filter(
-			Boolean,
-		);
+		const { agentOptions, baseURL, ...outgoingRequest } = requestOptions;
 
-		if (targets.length === 0) {
+		if (agentOptions !== undefined) {
+			throw new OperationalError(
+				'Defender authentication does not support per-request TLS settings. Configure certificate authorities in the n8n instance trust store.',
+			);
+		}
+
+		if (!outgoingRequest.url && !outgoingRequest.uri) {
 			throw new OperationalError('The Defender request URL could not be validated');
 		}
 
 		// n8n uses url for its modern helper and uri for the legacy HTTP Request path.
-		for (const destination of targets) {
-			const target = resolveTargetUrl(destination, requestOptions.baseURL);
+		for (const field of ['url', 'uri'] as const) {
+			const destination = outgoingRequest[field];
+			if (destination === undefined || destination === '') continue;
+			if (typeof destination !== 'string') {
+				throw new OperationalError('The Defender request URL could not be validated');
+			}
+
+			const target = resolveTargetUrl(destination, baseURL);
 			if (
 				target.protocol !== 'https:' ||
 				target.origin !== configuredApiBaseUrl.origin ||
@@ -431,6 +452,9 @@ export class MicrosoftDefenderServicePrincipalApi implements ICredentialType {
 					'This credential can only be attached to the configured Microsoft Defender API host',
 				);
 			}
+
+			// Dispatch the validated absolute URL without letting the transport apply a base URL again.
+			outgoingRequest[field] = target.href;
 		}
 
 		if (!credentials.accessToken) {
@@ -438,7 +462,7 @@ export class MicrosoftDefenderServicePrincipalApi implements ICredentialType {
 		}
 
 		return {
-			...requestOptions,
+			...outgoingRequest,
 			headers: {
 				...requestOptions.headers,
 				Authorization: `Bearer ${credentials.accessToken}`,

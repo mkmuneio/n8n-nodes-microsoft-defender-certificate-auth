@@ -27,7 +27,7 @@ function decodeJson(part) {
 	return JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 }
 
-function makeCertificateFixture(commonName) {
+function makeCertificateFixture(commonName, rsaBits = 2048) {
 	const directory = mkdtempSync(join(tmpdir(), 'n8n-defender-auth-'));
 	const keyPath = join(directory, 'private-key.pem');
 	const certificatePath = join(directory, 'certificate.pem');
@@ -38,7 +38,7 @@ function makeCertificateFixture(commonName) {
 			'req',
 			'-x509',
 			'-newkey',
-			'rsa:2048',
+			`rsa:${rsaBits}`,
 			'-sha256',
 			'-days',
 			'2',
@@ -169,6 +169,18 @@ test('rejects a certificate that does not match the private key', () => {
 	}
 });
 
+test('rejects an RSA key smaller than 2048 bits before requesting a token', async (t) => {
+	const fixture = makeCertificateFixture('undersized-key', 1024);
+	t.after(() => rmSync(fixture.directory, { recursive: true, force: true }));
+
+	await assert.rejects(
+		acquireDefenderAccessToken(credentials(fixture), async () => {
+			assert.fail('The token request must not run with an undersized key');
+		}),
+		/RSA private key must be at least 2048 bits/,
+	);
+});
+
 test('requests the fixed Defender scope and returns the access token', async () => {
 	const fixture = makeCertificateFixture('token-request');
 	try {
@@ -269,12 +281,6 @@ test('attaches the cached token only to the configured Defender host', async () 
 	assert.equal(legacyRequest.rejectUnauthorized, true);
 	assert.deepEqual(legacyOptions.headers, {});
 
-	const relativeRequest = await credentialType.authenticate(configured, {
-		baseURL: 'https://api.security.microsoft.com',
-		url: '/api/alerts?$top=1',
-	});
-	assert.equal(relativeRequest.headers.Authorization, 'Bearer cached-test-token');
-
 	await assert.rejects(
 		credentialType.authenticate(configured, {
 			url: 'https://graph.microsoft.com/v1.0/security/alerts_v2',
@@ -287,6 +293,39 @@ test('attaches the cached token only to the configured Defender host', async () 
 			url: 'http://api.security.microsoft.com/api/alerts?$top=1',
 		}),
 		/can only be attached to the configured Microsoft Defender API host/i,
+	);
+});
+
+test('dispatches the validated absolute URL for modern and legacy requests', async () => {
+	const credentialType = new MicrosoftDefenderServicePrincipalApi();
+	const configured = { accessToken: 'cached-test-token' };
+	const baseURL = 'https://api.security.microsoft.com/api/';
+	const absoluteUrl = 'https://api.security.microsoft.com/api/alerts?$top=1';
+
+	for (const field of ['url', 'uri']) {
+		const options = { baseURL, [field]: '/alerts?$top=1' };
+		const authenticated = await credentialType.authenticate(configured, options);
+
+		assert.equal(authenticated[field], absoluteUrl);
+		assert.equal(Object.hasOwn(authenticated, 'baseURL'), false);
+		assert.equal(authenticated.headers.Authorization, 'Bearer cached-test-token');
+		assert.equal(options[field], '/alerts?$top=1');
+		assert.equal(options.baseURL, baseURL);
+	}
+});
+
+test('rejects request-provided TLS agent options', async () => {
+	const credentialType = new MicrosoftDefenderServicePrincipalApi();
+
+	await assert.rejects(
+		credentialType.authenticate(
+			{ accessToken: 'cached-test-token' },
+			{
+				uri: 'https://api.security.microsoft.com/api/alerts',
+				agentOptions: { ca: 'test CA' },
+			},
+		),
+		/per-request TLS settings/,
 	);
 });
 
